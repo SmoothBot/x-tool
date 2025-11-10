@@ -6,12 +6,14 @@ import type { XPostMetrics, ErrorResponse, BulkScrapeResponse } from './types';
 export default function HomePage() {
   const [urls, setUrls] = useState('');
   const [loading, setLoading] = useState(false);
+  const [progress, setProgress] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [bulkData, setBulkData] = useState<BulkScrapeResponse | null>(null);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setLoading(true);
+    setProgress(null);
     setError(null);
     setBulkData(null);
 
@@ -28,11 +30,18 @@ export default function HomePage() {
         return;
       }
 
+      setProgress(`Processing ${urlList.length} post${urlList.length > 1 ? 's' : ''}...`);
+
+      // Start a progress simulator
+      const progressInterval = startProgressSimulator(urlList.length);
+
       const res = await fetch('/api/scrape', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ urls: urlList }),
       });
+
+      clearInterval(progressInterval);
 
       const json = await res.json();
 
@@ -41,12 +50,28 @@ export default function HomePage() {
         setError(errorData.error || 'Something went wrong');
       } else {
         setBulkData(json as BulkScrapeResponse);
+        setProgress(null);
       }
     } catch (err) {
       setError("Couldn't read those posts. Try again.");
     } finally {
       setLoading(false);
+      setProgress(null);
     }
+  }
+
+  function startProgressSimulator(totalUrls: number): NodeJS.Timeout {
+    let current = 0;
+    const estimatedTimePerUrl = 8000; // ~8 seconds per URL (including retries)
+
+    const interval = setInterval(() => {
+      current++;
+      if (current <= totalUrls) {
+        setProgress(`Processing post ${current} of ${totalUrls}...`);
+      }
+    }, estimatedTimePerUrl);
+
+    return interval;
   }
 
   return (
@@ -57,6 +82,19 @@ export default function HomePage() {
           <p className="text-gray-600">
             Analyze engagement metrics for X (Twitter) posts - one or many at once
           </p>
+        </div>
+
+        <div className="bg-yellow-50 border border-yellow-200 rounded-lg p-4">
+          <div className="flex gap-2">
+            <span className="text-yellow-600 text-xl">⏱️</span>
+            <div className="text-sm text-yellow-800">
+              <p className="font-semibold mb-1">Please be patient!</p>
+              <p>
+                Processing takes ~8-10 seconds per post on the free tier.
+                Multiple posts are processed sequentially with automatic retries to avoid rate limits.
+              </p>
+            </div>
+          </div>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-3">
@@ -73,13 +111,20 @@ export default function HomePage() {
             disabled={loading || !urls.trim()}
             className="w-full bg-black text-white px-6 py-3 rounded-lg font-medium hover:bg-gray-800 disabled:bg-gray-400 disabled:cursor-not-allowed transition-colors"
           >
-            {loading ? 'Loading...' : 'Analyze Posts'}
+            {loading ? (progress || 'Starting...') : 'Analyze Posts'}
           </button>
         </form>
 
         {error && (
           <div className="bg-red-50 border border-red-200 text-red-800 px-4 py-3 rounded-lg">
             {error}
+          </div>
+        )}
+
+        {progress && (
+          <div className="bg-blue-50 border border-blue-200 text-blue-800 px-4 py-3 rounded-lg flex items-center gap-3">
+            <div className="animate-spin rounded-full h-5 w-5 border-b-2 border-blue-800"></div>
+            <span>{progress}</span>
           </div>
         )}
 

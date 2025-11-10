@@ -75,7 +75,7 @@ async function handleSingleUrl(url: string) {
 }
 
 /**
- * Handles scraping multiple URLs in parallel
+ * Handles scraping multiple URLs sequentially with retry logic
  */
 async function handleMultipleUrls(urls: string[]) {
   if (urls.length === 0) {
@@ -104,21 +104,18 @@ async function handleMultipleUrls(urls: string[]) {
 
   const normalizedUrls = validUrls.map(normalizeXUrl);
 
-  // Scrape all URLs in parallel
-  const results = await Promise.all(
-    normalizedUrls.map(async (url) => {
-      try {
-        const html = await fetchRenderedHtml(url);
-        if (!html) {
-          return null;
-        }
-        return extractMetricsFromHtml(html, url);
-      } catch (error) {
-        console.error(`Error scraping ${url}:`, error);
-        return null;
-      }
-    })
-  );
+  // Scrape URLs sequentially with retry logic
+  const results: (XPostMetrics | null)[] = [];
+
+  for (const url of normalizedUrls) {
+    const result = await scrapeWithRetry(url, 3);
+    results.push(result);
+
+    // Small delay between requests to avoid rate limits
+    if (result !== null) {
+      await sleep(1000); // 1 second delay between successful requests
+    }
+  }
 
   // Filter out failed requests
   const successfulResults = results.filter((r): r is XPostMetrics => r !== null);
@@ -151,6 +148,50 @@ async function handleMultipleUrls(urls: string[]) {
   };
 
   return NextResponse.json(response);
+}
+
+/**
+ * Scrapes a URL with retry logic
+ * @param url - URL to scrape
+ * @param maxRetries - Maximum number of retry attempts (default: 3)
+ * @returns XPostMetrics or null if all retries failed
+ */
+async function scrapeWithRetry(url: string, maxRetries: number = 3): Promise<XPostMetrics | null> {
+  for (let attempt = 1; attempt <= maxRetries; attempt++) {
+    try {
+      console.log(`Scraping ${url} (attempt ${attempt}/${maxRetries})`);
+
+      const html = await fetchRenderedHtml(url);
+
+      if (!html) {
+        throw new Error('Failed to fetch HTML');
+      }
+
+      const metrics = extractMetricsFromHtml(html, url);
+      console.log(`✓ Successfully scraped ${url}`);
+      return metrics;
+
+    } catch (error) {
+      console.error(`✗ Attempt ${attempt}/${maxRetries} failed for ${url}:`, error);
+
+      // If not the last attempt, wait before retrying
+      if (attempt < maxRetries) {
+        const delay = attempt * 2000; // Exponential backoff: 2s, 4s, 6s
+        console.log(`  Retrying in ${delay/1000}s...`);
+        await sleep(delay);
+      }
+    }
+  }
+
+  console.error(`Failed to scrape ${url} after ${maxRetries} attempts`);
+  return null;
+}
+
+/**
+ * Sleep utility function
+ */
+function sleep(ms: number): Promise<void> {
+  return new Promise(resolve => setTimeout(resolve, ms));
 }
 
 /**
